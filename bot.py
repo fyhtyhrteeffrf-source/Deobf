@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-🤖 DEOBFUSCATOR DISCORD BOT
+🤖 DEOBFUSCATOR DISCORD BOT (v2 - WeAreDevs/Prometheus Support)
 - يفك: Hex / Decimal / Base64 / string.char / loadstring
-- يكشف: Voltfuscator / Moonveil / Luraph / Prometheus / Moonsec / Hidelat / Clyde / Ironbrew
-- يعمل على Railway / Render / Replit / VPS
+- يكشف ويفك: WeAreDevs / Prometheus (عبر أداة تلقائية)
+- يكشف: Voltfuscator / Moonveil / Luraph / Moonsec / Hidelat / Clyde / Ironbrew
 """
 
 import os
@@ -12,6 +12,9 @@ import io
 import sys
 import base64
 import asyncio
+import subprocess
+import zipfile
+import urllib.request
 from datetime import datetime
 
 import aiohttp
@@ -33,10 +36,11 @@ if not TOKEN:
 #             أنماط كشف VM Obfuscators
 # ═══════════════════════════════════════════════
 VM_PATTERNS = {
+    "WeAreDevs":     r"[Ww]e[Aa]re[Dd]evs|wearedevs",
+    "Prometheus":    r"[Pp]rometheus|prometheus_constants",
     "Voltfuscator":  r"[Vv]olt[Ff]uscator|voltfuscator",
     "Moonveil":      r"[Mm]oon[Vv]eil|moonveil|MoonVeil",
     "Luraph":        r"Luraph|LPH~|luraph",
-    "Prometheus":    r"[Pp]rometheus|prometheus_constants",
     "Moonsec":       r"[Mm]oonsec|MoonSecV",
     "Hidelat":       r"[Hh]idelat",
     "Clyde":         r"[Cc]lyde",
@@ -44,7 +48,6 @@ VM_PATTERNS = {
 }
 
 def detect_vm(code: str) -> list:
-    """يكشف أدوات VM obfuscation"""
     found = []
     for name, pattern in VM_PATTERNS.items():
         try:
@@ -53,6 +56,64 @@ def detect_vm(code: str) -> list:
         except Exception:
             pass
     return found
+
+# ═══════════════════════════════════════════════
+#             أداة WeAreDevs / Prometheus
+# ═══════════════════════════════════════════════
+WEAREDEVS_DIR = os.path.join(os.getcwd(), "wearedevs_tool")
+WEAREDEVS_SCRIPT = os.path.join(WEAREDEVS_DIR, "deobfuscate.py")
+
+def ensure_wearedevs_tool():
+    if os.path.exists(WEAREDEVS_SCRIPT):
+        return True
+    try:
+        print("⏳ تحميل أداة WeAreDevs...")
+        url = "https://github.com/Melodieshusband/WeAreDevs-Prometheus-Deobfuscator/archive/refs/heads/main.zip"
+        zip_path = "wearedevs.zip"
+        urllib.request.urlretrieve(url, zip_path)
+        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+            zip_ref.extractall(".")
+        if os.path.exists("WeAreDevs-Prometheus-Deobfuscator-main"):
+            os.rename("WeAreDevs-Prometheus-Deobfuscator-main", WEAREDEVS_DIR)
+        os.remove(zip_path)
+        return True
+    except Exception as e:
+        print(f"❌ فشل تحميل الأداة: {e}")
+        return False
+
+def run_wearedevs_deobf(code):
+    if not ensure_wearedevs_tool():
+        return None, "فشل تحميل الأداة، جرب لاحقاً."
+    
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpdir:
+        input_file = os.path.join(tmpdir, "script.lua")
+        with open(input_file, "w", encoding="utf-8") as f:
+            f.write(code)
+        
+        try:
+            print("⚙️ تشغيل أداة WeAreDevs...")
+            result = subprocess.run(
+                [sys.executable, WEAREDEVS_SCRIPT, input_file, "-o", tmpdir],
+                cwd=WEAREDEVS_DIR,
+                capture_output=True, text=True, timeout=180
+            )
+            
+            out_file = os.path.join(tmpdir, "script.script.lua")
+            if os.path.exists(out_file):
+                with open(out_file, "r", encoding="utf-8") as f:
+                    return f.read(), None
+            
+            for f_name in os.listdir(tmpdir):
+                if f_name.endswith(".script.lua"):
+                    with open(os.path.join(tmpdir, f_name), "r", encoding="utf-8") as f:
+                        return f.read(), None
+                        
+            return None, f"لم يتم إنشاء ملف النتيجة. تفاصيل: {result.stdout[-200:] if result.stdout else 'خطأ غير معروف'}"
+        except subprocess.TimeoutExpired:
+            return None, "⏱ انتهت المهلة (الأداة أخذت وقت طويل جداً)."
+        except Exception as e:
+            return None, f"فشل التشغيل: {e}"
 
 # ═══════════════════════════════════════════════
 #             دوال الفك البسيط
@@ -122,7 +183,6 @@ def decode_base64(code: str) -> tuple:
         return code, False
 
 def full_deobfuscate(code: str) -> tuple:
-    """يرجع (result, notes_list)"""
     result = code
     notes = []
 
@@ -205,7 +265,6 @@ async def on_ready():
             print(f"   ⚠️ {guild.name}: {e}")
 
 async def send_result(interaction, title, code, notes=None):
-    """يرسل النتيجة كـ embed أو ملف"""
     if len(code) > 3500:
         file = discord.File(
             io.BytesIO(code.encode("utf-8")),
@@ -242,13 +301,22 @@ async def cmd_deobf(interaction: discord.Interaction, code: str):
 
     vm = detect_vm(code)
     if vm:
+        if "WeAreDevs" in vm or "Prometheus" in vm:
+            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة... (قد تأخذ دقيقة)")
+            loop = asyncio.get_event_loop()
+            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, code)
+            if result_code:
+                await send_result(interaction, "فك WeAreDevs/Prometheus", result_code, ["✅ تم الفك بنجاح"])
+            else:
+                await interaction.followup.send(f"❌ فشل الفك: {err}")
+            return
+
         embed = discord.Embed(
             title="⚠️ كُشف VM Obfuscator",
             description=(
                 "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
-                "❌ **لا يمكن فكها في البوت**\n"
-                "💡 يحتاج أدوات Python على سيرفر متخصص\n"
-                "(Luraph, Prometheus, Moonveil...)"
+                "❌ **لا يمكن فكها في البوت حالياً**\n"
+                "💡 يدعم البوت حالياً فك: WeAreDevs, Prometheus"
             ),
             color=0xFFB43C,
         )
@@ -266,7 +334,8 @@ async def cmd_deobf(interaction: discord.Interaction, code: str):
                 "• Unicode (`\\u{48}`)\n"
                 "• `string.char(72,101)`\n"
                 "• `loadstring(\"...\")()`\n"
-                "• Base64"
+                "• Base64\n"
+                "• WeAreDevs / Prometheus (VM)"
             ),
             color=0xFFB43C,
         )
@@ -296,11 +365,21 @@ async def cmd_url(interaction: discord.Interaction, url: str):
 
     vm = detect_vm(content)
     if vm:
+        if "WeAreDevs" in vm or "Prometheus" in vm:
+            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة...")
+            loop = asyncio.get_event_loop()
+            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, content)
+            if result_code:
+                await send_result(interaction, "فك WeAreDevs/Prometheus (من URL)", result_code, ["✅ تم الفك بنجاح"])
+            else:
+                await interaction.followup.send(f"❌ فشل الفك: {err}")
+            return
+
         embed = discord.Embed(
             title="⚠️ كُشف VM Obfuscator",
             description=(
                 "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
-                "❌ لا يمكن فكها في البوت\n"
+                "❌ لا يمكن فكها في البوت حالياً\n"
                 f"**الحجم:** {len(content):,} حرف"
             ),
             color=0xFFB43C,
@@ -333,12 +412,22 @@ async def cmd_file(interaction: discord.Interaction, file: discord.Attachment):
 
     vm = detect_vm(content)
     if vm:
+        if "WeAreDevs" in vm or "Prometheus" in vm:
+            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة...")
+            loop = asyncio.get_event_loop()
+            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, content)
+            if result_code:
+                await send_result(interaction, f"فك {file.filename}", result_code, ["✅ تم الفك بنجاح"])
+            else:
+                await interaction.followup.send(f"❌ فشل الفك: {err}")
+            return
+
         embed = discord.Embed(
             title="⚠️ كُشف VM Obfuscator",
             description=(
                 "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
                 f"**الملف:** `{file.filename}`\n"
-                "❌ لا يمكن فكها في البوت"
+                "❌ لا يمكن فكها في البوت حالياً"
             ),
             color=0xFFB43C,
         )
@@ -403,8 +492,8 @@ async def cmd_detect(interaction: discord.Interaction, code: str):
 @bot.tree.command(name="tools", description="قائمة الأدوات المدعومة للكشف")
 async def cmd_tools(interaction: discord.Interaction):
     embed = discord.Embed(
-        title="⚙️ الأدوات المدعومة (كشف)",
-        description="البوت يكشف هذي الأدوات تلقائياً",
+        title="⚙️ الأدوات المدعومة",
+        description="البوت يكشف هذي الأدوات، ويفك WeAreDevs/Prometheus تلقائياً",
         color=0x8C46F0,
     )
     vm_list = "\n".join(f"• `{v}`" for v in VM_PATTERNS.keys())
@@ -437,39 +526,15 @@ async def cmd_help(interaction: discord.Interaction):
         inline=False,
     )
     embed.add_field(
-        name="💡 أمثلة",
+        name="💡 ملاحظة",
         value=(
-            "```\n"
-            "/deobf \\x70\\x72\\x69\\x6E\\x74\\x28\\x31\\x29\n"
-            "/url pastebin.com/raw/abc123\n"
-            "/url abc123\n"
-            "```"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="⚠️ ملاحظة",
-        value=(
-            "البوت يفك Hex/Base64/loadstring.\n"
-            "VM Obfuscators (Luraph, Prometheus...) "
-            "يكشفها فقط — فكها يحتاج أدوات Python."
+            "البوت يفك WeAreDevs و Prometheus تلقائياً.\n"
+            "باقي الـ VM Obfuscators يكشفها فقط."
         ),
         inline=False,
     )
     await interaction.response.send_message(embed=embed)
 
-
-# ═══════════════════════════════════════════════
-#             أوامر البادئة (اختياري)
-# ═══════════════════════════════════════════════
-@bot.command(name="ping")
-async def cmd_ping(ctx):
-    await ctx.reply(f"🏓 Pong! `{round(bot.latency * 1000)}ms`")
-
-
-# ═══════════════════════════════════════════════
-#             التشغيل
-# ═══════════════════════════════════════════════
 if __name__ == "__main__":
     print("🚀 بدء البوت...")
     bot.run(TOKEN)
