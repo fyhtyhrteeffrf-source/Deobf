@@ -1,540 +1,341 @@
-# -*- coding: utf-8 -*-
 """
-🤖 DEOBFUSCATOR DISCORD BOT (v2 - WeAreDevs/Prometheus Support)
-- يفك: Hex / Decimal / Base64 / string.char / loadstring
-- يكشف ويفك: WeAreDevs / Prometheus (عبر أداة تلقائية)
-- يكشف: Voltfuscator / Moonveil / Luraph / Moonsec / Hidelat / Clyde / Ironbrew
+botur.py — Discord obfuscation bot v3.0 (merged)
+requires: pip install discord.py
+single file — no external dependencies
 """
 
-import os
-import re
-import io
-import sys
-import base64
-import asyncio
-import subprocess
-import zipfile
-import urllib.request
-from datetime import datetime
-
-import aiohttp
 import discord
 from discord import app_commands
-from discord.ext import commands
+import os, re, tempfile, sys, threading, random, struct
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
-# ═══════════════════════════════════════════════
-#             الإعدادات
-# ═══════════════════════════════════════════════
-TOKEN = os.environ.get("DISCORD_TOKEN", "")
-PREFIX = os.environ.get("PREFIX", "!")
+TOKEN = os.getenv("DISCORD_TOKEN")
 
-if not TOKEN:
-    print("❌ ضع DISCORD_TOKEN في Environment Variables")
-    sys.exit(1)
 
-# ═══════════════════════════════════════════════
-#             أنماط كشف VM Obfuscators
-# ═══════════════════════════════════════════════
-VM_PATTERNS = {
-    "WeAreDevs":     r"[Ww]e[Aa]re[Dd]evs|wearedevs",
-    "Prometheus":    r"[Pp]rometheus|prometheus_constants",
-    "Voltfuscator":  r"[Vv]olt[Ff]uscator|voltfuscator",
-    "Moonveil":      r"[Mm]oon[Vv]eil|moonveil|MoonVeil",
-    "Luraph":        r"Luraph|LPH~|luraph",
-    "Moonsec":       r"[Mm]oonsec|MoonSecV",
-    "Hidelat":       r"[Hh]idelat",
-    "Clyde":         r"[Cc]lyde",
-    "Ironbrew":      r"[Ii]ronbrew",
-}
+# ══════════════════════════════════════════════════════════════
+#  lua_deobf — فك التشفير
+# ══════════════════════════════════════════════════════════════
 
-def detect_vm(code: str) -> list:
-    found = []
-    for name, pattern in VM_PATTERNS.items():
-        try:
-            if re.search(pattern, code):
-                found.append(name)
-        except Exception:
-            pass
-    return found
-
-# ═══════════════════════════════════════════════
-#             أداة WeAreDevs / Prometheus
-# ═══════════════════════════════════════════════
-WEAREDEVS_DIR = os.path.join(os.getcwd(), "wearedevs_tool")
-WEAREDEVS_SCRIPT = os.path.join(WEAREDEVS_DIR, "deobfuscate.py")
-
-def ensure_wearedevs_tool():
-    if os.path.exists(WEAREDEVS_SCRIPT):
-        return True
-    try:
-        print("⏳ تحميل أداة WeAreDevs...")
-        url = "https://github.com/Melodieshusband/WeAreDevs-Prometheus-Deobfuscator/archive/refs/heads/main.zip"
-        zip_path = "wearedevs.zip"
-        urllib.request.urlretrieve(url, zip_path)
-        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-            zip_ref.extractall(".")
-        if os.path.exists("WeAreDevs-Prometheus-Deobfuscator-main"):
-            os.rename("WeAreDevs-Prometheus-Deobfuscator-main", WEAREDEVS_DIR)
-        os.remove(zip_path)
-        return True
-    except Exception as e:
-        print(f"❌ فشل تحميل الأداة: {e}")
-        return False
-
-def run_wearedevs_deobf(code):
-    if not ensure_wearedevs_tool():
-        return None, "فشل تحميل الأداة، جرب لاحقاً."
-    
-    import tempfile
-    with tempfile.TemporaryDirectory() as tmpdir:
-        input_file = os.path.join(tmpdir, "script.lua")
-        with open(input_file, "w", encoding="utf-8") as f:
-            f.write(code)
-        
-        try:
-            print("⚙️ تشغيل أداة WeAreDevs...")
-            result = subprocess.run(
-                [sys.executable, WEAREDEVS_SCRIPT, input_file, "-o", tmpdir],
-                cwd=WEAREDEVS_DIR,
-                capture_output=True, text=True, timeout=180
-            )
-            
-            out_file = os.path.join(tmpdir, "script.script.lua")
-            if os.path.exists(out_file):
-                with open(out_file, "r", encoding="utf-8") as f:
-                    return f.read(), None
-            
-            for f_name in os.listdir(tmpdir):
-                if f_name.endswith(".script.lua"):
-                    with open(os.path.join(tmpdir, f_name), "r", encoding="utf-8") as f:
-                        return f.read(), None
-                        
-            return None, f"لم يتم إنشاء ملف النتيجة. تفاصيل: {result.stdout[-200:] if result.stdout else 'خطأ غير معروف'}"
-        except subprocess.TimeoutExpired:
-            return None, "⏱ انتهت المهلة (الأداة أخذت وقت طويل جداً)."
-        except Exception as e:
-            return None, f"فشل التشغيل: {e}"
-
-# ═══════════════════════════════════════════════
-#             دوال الفك البسيط
-# ═══════════════════════════════════════════════
-def decode_hex(code: str) -> tuple:
-    n = [0]
-    def r(m):
-        n[0] += 1
-        return chr(int(m.group(1), 16))
-    return re.sub(r"\\x([0-9a-fA-F]{2})", r, code), n[0]
-
-def decode_decimal(code: str) -> tuple:
-    n = [0]
-    def r(m):
-        v = int(m.group(1))
-        if 0 <= v <= 255:
-            n[0] += 1
-            return chr(v)
-        return m.group(0)
-    return re.sub(r"\\(\d{1,3})", r, code), n[0]
-
-def decode_unicode(code: str) -> tuple:
-    n = [0]
-    def r(m):
-        try:
-            n[0] += 1
-            return chr(int(m.group(1), 16))
-        except Exception:
-            return m.group(0)
-    return re.sub(r"\\u\{([0-9a-fA-F]+)\}", r, code), n[0]
-
-def decode_string_char(code: str) -> tuple:
-    n = [0]
-    def r(m):
-        nums = re.findall(r"\d+", m.group(1))
-        if not nums:
-            return m.group(0)
-        n[0] += 1
-        chars = "".join(chr(int(x) % 256) for x in nums)
-        esc = chars.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-        return '"' + esc + '"'
-    return re.sub(r"string\s*\.\s*char\s*\(([\d,\s]+)\)", r, code), n[0]
-
-def decode_loadstring(code: str) -> tuple:
-    m = re.match(
-        r'^\s*(loadstring|load)\s*\(\s*("(?:[^"\\]|\\.)*")\s*\)\s*\(\s*\)\s*$',
-        code.strip(),
-    )
+def _extract_assembled(varname, text):
+    pat = re.escape(varname) + r'=\(function\(\)local _p=\{(.*?)\}local _o=\{(.*?)\}'
+    m = re.search(pat, text, re.DOTALL)
     if not m:
-        return code, False
-    inner = m.group(2)[1:-1]
-    inner = inner.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t")
-    inner = inner.replace('\\"', '"').replace("\\\\", "\\")
-    inner = decode_hex(inner)[0]
-    inner = decode_decimal(inner)[0]
-    return inner, True
+        return None
+    order = [int(x.strip()) for x in m.group(2).split(',')]
+    chunk_strs = re.findall(r'"((?:\\[0-9]+|[^"\\])*)"', m.group(1))
+    def _decode(s):
+        out = []; i = 0
+        while i < len(s):
+            if s[i] == '\\':
+                j = i + 1; num = ''
+                while j < len(s) and s[j].isdigit():
+                    num += s[j]; j += 1
+                out.append(int(num)); i = j
+            else:
+                out.append(ord(s[i])); i += 1
+        return bytes(out)
+    chunks = [_decode(c) for c in chunk_strs]
+    result = [None] * len(order)
+    for idx, pos in enumerate(order):
+        result[pos - 1] = chunks[idx]
+    return b''.join(x for x in result if x is not None)
 
-def decode_base64(code: str) -> tuple:
+def _xor8(a, b):
+    r, p = 0, 1
+    for _ in range(8):
+        u, v = a % 2, b % 2
+        if u != v: r += p
+        a = (a - u) // 2; b = (b - v) // 2; p *= 2
+    return r
+
+def _ror8(b, n):
+    n = n % 8
+    if n == 0: return b
+    return ((b >> n) | (b << (8 - n))) & 0xFF
+
+def decrypt_xor_ror_layer(src):
+    if isinstance(src, bytes):
+        src = src.decode('utf-8', 'replace')
+    size_m = re.search(r'local \w+,\w+,\w+=#(_\w+),#(_\w+),#(_\w+)', src)
+    if not size_m:
+        return None
+    k1n, k2n, k3n = size_m.group(1), size_m.group(2), size_m.group(3)
+    all_vars = re.findall(r'local (_\w+)=\(function\(\)local _p=\{', src)
+    key_vars = {k1n, k2n, k3n}
+    payload_var = next((v for v in reversed(all_vars) if v not in key_vars), None)
+    if not payload_var:
+        return None
+    key1    = _extract_assembled(k1n,         src)
+    key2    = _extract_assembled(k2n,         src)
+    key3    = _extract_assembled(k3n,         src)
+    payload = _extract_assembled(payload_var, src)
+    if not all([key1, key2, key3, payload]):
+        return None
+    rot_m = re.search(r'=\{((?:\([^)]+\),?){5,10})\}', src)
+    if not rot_m:
+        return None
+    rotation = [eval(x.strip()) for x in rot_m.group(1).split(',') if x.strip()]
+    L1, L2, L3 = len(key1), len(key2), len(key3)
+    out = bytearray()
+    for i, byte in enumerate(payload):
+        ia  = i % L1; ib  = i % L2
+        mka = key3[ia % L3]; mkb = key3[ib % L3]
+        b   = _xor8(byte, _xor8(key2[ib], mkb))
+        b   = _ror8(b, rotation[i % 7])
+        b   = _xor8(b, _xor8(key1[ia], mka))
+        out.append(b)
+    return bytes(out)
+
+def inline_string_table(src):
+    key_m = re.search(r'_0x041f=\{([^}]+)\}', src)
+    if not key_m:
+        return src
+    key = [int(x.strip()) for x in key_m.group(1).split(',')]
+    t_start = src.find('local _0x945f={"')
+    t_end   = src.find('};local _0x95902=')
+    if t_start < 0 or t_end < 0:
+        return src
+    table_src   = src[t_start + len('local _0x945f={'):t_end]
+    raw_entries = re.findall(r'"((?:\\[0-9]+|[^"\\])*)"', table_src)
+    def _decode_entry(s):
+        raw = []; i = 0
+        while i < len(s):
+            if s[i] == '\\':
+                j = i + 1; num = ''
+                while j < len(s) and s[j].isdigit():
+                    num += s[j]; j += 1
+                raw.append(int(num)); i = j
+            else:
+                raw.append(ord(s[i])); i += 1
+        kl = len(key)
+        db = bytes((b - key[idx % kl] + 256) % 256 for idx, b in enumerate(raw))
+        dec = db.decode('utf-8', 'replace')
+        prefix = dec[0] if dec else ''
+        value  = dec[1:] if dec else ''
+        if prefix == 'N':
+            return repr(float(value) if '.' in value else int(value))
+        return repr(value)
+    table = [_decode_entry(e) for e in raw_entries]
+    code_part = src[t_end + len('};'):]
+    def repl(m):
+        idx = int(m.group(1))
+        return table[idx - 1] if 1 <= idx <= len(table) else m.group(0)
+    return re.sub(r'_0xd215db\((\d+)\)', repl, code_part)
+
+
+# ══════════════════════════════════════════════════════════════
+#  luraph_style_mobile — التشفير
+# ══════════════════════════════════════════════════════════════
+
+ROTATION_TABLE = (3, 1, 5, 2, 6, 4, 7)
+
+def _xor8_obf(a, b): return a ^ b
+def _ror8_obf(b, n):
+    n &= 7
+    if n == 0: return b
+    return ((b >> n) | (b << (8 - n))) & 0xFF
+def _rol8_obf(b, n): return _ror8_obf(b, 8 - (n & 7))
+
+def _encode_bytes_lua(data):
+    return '"' + ''.join(f'\\{b}' for b in data) + '"'
+
+def _build_assembled_var(varname, data, rng):
+    n = max(2, min(8, len(data) // 64 + 2))
+    chunk_size = max(1, len(data) // n)
+    chunks = []
+    i = 0
+    while i < len(data):
+        end = i + chunk_size if len(chunks) < n - 1 else len(data)
+        chunks.append(data[i:end]); i = end
+    order = list(range(len(chunks)))
+    rng.shuffle(order)
+    perm_chunks = [None] * len(chunks)
+    inv_order   = [0] * len(chunks)
+    for shuffled_idx, orig_idx in enumerate(order):
+        perm_chunks[shuffled_idx] = chunks[orig_idx]
+        inv_order[orig_idx] = shuffled_idx + 1
+    p_entries = ','.join(_encode_bytes_lua(c) for c in perm_chunks)
+    o_entries = ','.join(str(x) for x in inv_order)
+    return (
+        f'local {varname}=(function()'
+        f'local _p={{{p_entries}}}'
+        f'local _o={{{o_entries}}}'
+        f'local _r={{}}for _i=1,#{{{o_entries}}} do _r[_o[_i]]=_p[_i] end '
+        f'local _s=""for _=1,#_r do _s=_s.._r[_] end return _s end)()'
+    )
+
+class LuraphStyleObf:
+    def __init__(self, seed=None):
+        self.seed = seed if seed is not None else random.getrandbits(64)
+        self._rng = random.Random(self.seed)
+    def _make_varname(self):
+        return '_' + ''.join(self._rng.choice('IlO0ij1oL') for _ in range(self._rng.randint(6, 10)))
+    def obfuscate(self, src):
+        return self._encrypt_layer(src.encode('utf-8'))
+    def _encrypt_layer(self, payload):
+        rng = self._rng
+        key1 = bytes(rng.randint(0,255) for _ in range(rng.randint(32,64)))
+        key2 = bytes(rng.randint(0,255) for _ in range(rng.randint(32,64)))
+        key3 = bytes(rng.randint(0,255) for _ in range(rng.randint(16,32)))
+        rotation = list(ROTATION_TABLE)
+        L1, L2, L3 = len(key1), len(key2), len(key3)
+        enc = bytearray()
+        for i, b in enumerate(payload):
+            ia = i % L1; ib = i % L2
+            mka = key3[ia % L3]; mkb = key3[ib % L3]
+            b = _xor8_obf(b, _xor8_obf(key1[ia], mka))
+            b = _rol8_obf(b, rotation[i % 7])
+            b = _xor8_obf(b, _xor8_obf(key2[ib], mkb))
+            enc.append(b)
+        k1n=self._make_varname(); k2n=self._make_varname()
+        k3n=self._make_varname(); pn=self._make_varname()
+        vn=self._make_varname();  an=self._make_varname()
+        bn=self._make_varname();  cn=self._make_varname()
+        rot_str = ','.join(f'({r})' for r in rotation)
+        lines = [
+            _build_assembled_var(k1n, key1, rng),
+            _build_assembled_var(k2n, key2, rng),
+            _build_assembled_var(k3n, key3, rng),
+            _build_assembled_var(pn, bytes(enc), rng),
+            f'local {an},{bn},{cn}=#{k1n},#{k2n},#{k3n}',
+            f'local _rot={{{rot_str}}}',
+            (f'local _out={{}} '
+             f'for _i=1,#{pn} do '
+             f'local _b=string.byte({pn},_i) '
+             f'local _ia=((_i-1)%{an})+1 '
+             f'local _ib=((_i-1)%{bn})+1 '
+             f'local _mka=string.byte({k3n},((_ia-1)%{cn})+1) '
+             f'local _mkb=string.byte({k3n},((_ib-1)%{cn})+1) '
+             f'local _r=_rot[((_i-1)%7)+1] '
+             f'_b=(_b~(string.byte({k2n},_ib)~_mkb)) '
+             f'_b=((_b>>_r)|(_b<<(8-_r)))&0xFF '
+             f'_b=(_b~(string.byte({k1n},_ia)~_mka)) '
+             f'_out[_i]=string.char(_b) '
+             f'end '
+             f'local {vn}=table.concat(_out) '
+             f'load({vn})()')
+        ]
+        return '\n'.join(lines)
+
+
+# ══════════════════════════════════════════════════════════════
+#  bot
+# ══════════════════════════════════════════════════════════════
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *args): pass
+
+def run_health_server():
+    port = int(os.getenv("PORT", 10000))
+    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
+
+def detect_obfuscation(src):
+    results = []
+    if re.search(r'local\s+\w+\s*=\s*\(getfenv', src): results.append("🔴 Luraph (getfenv pattern)")
+    if re.search(r'string\.byte.*string\.char.*%\s*256', src): results.append("🔴 Luraph-style XOR decrypt")
+    if re.search(r'IronBrew', src, re.IGNORECASE): results.append("🟠 IronBrew")
+    if re.search(r'local\s+\w+\s*=\s*\{[01,\s]{20,}\}', src): results.append("🟠 IronBrew2 (VM bytecode array)")
+    if re.search(r'\\x[0-9a-fA-F]{2}', src) and src.count('\\x') > 20: results.append("🟡 Hex-encoded strings")
+    if re.search(r'Prometheus', src, re.IGNORECASE): results.append("🟡 Prometheus")
+    if re.search(r'bxor|bit\.bxor|~\s*\d', src): results.append("⚪ Generic XOR / bit ops")
+    if re.search(r'local\s+\w+\s*=\s*\{[^}]{500,}\}', src) and src.count('function') > 10: results.append("🟣 Custom VM")
+    if not results:
+        if len(re.findall(r'\b[IlO0ij1oL]{8,}\b', src)) > 10: results.append("✅ luraph_style (هذا البوت)")
+        else: results.append("✅ Plain Lua — مفيش تشفير")
+    return "\n".join(results)
+
+class MyClient(discord.Client):
+    def __init__(self):
+        super().__init__(intents=discord.Intents.default() | discord.Intents(message_content=True))
+        self.tree = app_commands.CommandTree(self)
+    async def setup_hook(self):
+        await self.tree.sync()
+
+client = MyClient()
+
+@client.tree.command(name="get", description="تشفير ملف Lua")
+async def cmd_get(interaction: discord.Interaction, file: discord.Attachment):
+    if not file.filename.endswith(".lua"):
+        await interaction.response.send_message("⚠️ الملف مش `.lua`", ephemeral=True); return
+    await interaction.response.defer()
+    data = await file.read()
+    try: src = data.decode("utf-8")
+    except UnicodeDecodeError:
+        await interaction.followup.send("❌ مش قادر يقرأ الملف"); return
     try:
-        s = re.sub(r"\s+", "", code)
-        if len(s) % 4 != 0:
-            return code, False
-        if not re.match(r"^[A-Za-z0-9+/]+={0,2}$", s):
-            return code, False
-        return base64.b64decode(s).decode("utf-8", errors="replace"), True
+        obf = LuraphStyleObf(); obf_src = obf.obfuscate(src); seed_hex = f"{obf.seed:#018x}"
+    except Exception as e:
+        await interaction.followup.send(f"❌ error: `{e}`"); return
+    out_name = file.filename.rsplit(".", 1)[0] + "_obf.lua"
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.lua', encoding='utf-8', delete=False) as tmp:
+        tmp.write(obf_src); tmp_path = tmp.name
+    try:
+        await interaction.followup.send(
+            f"✅ **{out_name}** جاهز\nseed: `{seed_hex}`\n"
+            f"الحجم: `{len(src):,}` → `{len(obf_src):,}` chars",
+            file=discord.File(tmp_path, filename=out_name))
+    finally: os.unlink(tmp_path)
+
+@client.tree.command(name="deobf", description="فك تشفير ملف Lua (multi-layer)")
+async def cmd_deobf(interaction: discord.Interaction, file: discord.Attachment):
+    if not file.filename.endswith((".lua", ".txt")):
+        await interaction.response.send_message("⚠️ الملف لازم `.lua` أو `.txt`", ephemeral=True); return
+    await interaction.response.defer()
+    data = await file.read()
+    try: layer = data.decode("utf-8", errors="replace")
     except Exception:
-        return code, False
-
-def full_deobfuscate(code: str) -> tuple:
-    result = code
-    notes = []
-
-    r, ok = decode_loadstring(result)
-    if ok:
-        result = r
-        notes.append("✅ loadstring")
-
-    r, n = decode_string_char(result)
-    if n:
-        result = r
-        notes.append(f"✅ {n}x string.char")
-
-    r, n = decode_hex(result)
-    if n:
-        result = r
-        notes.append(f"✅ {n}x Hex")
-
-    r, n = decode_unicode(result)
-    if n:
-        result = r
-        notes.append(f"✅ {n}x Unicode")
-
-    r, n = decode_decimal(result)
-    if n:
-        result = r
-        notes.append(f"✅ {n}x Decimal")
-
-    r, ok = decode_base64(result)
-    if ok:
-        result = r
-        notes.append("✅ Base64")
-
-    return result, notes
-
-def normalize_url(url: str) -> str:
-    url = url.strip()
-    if re.match(r"^[A-Za-z0-9]{8}$", url):
-        return f"https://pastebin.com/raw/{url}"
-    if "github.com" in url and "/blob/" in url:
-        url = url.replace("github.com", "raw.githubusercontent.com").replace("/blob/", "/")
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
-    return url
-
-async def fetch_url(url: str, timeout: int = 30) -> tuple:
+        await interaction.followup.send("❌ مش قادر يقرأ الملف"); return
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                url,
-                timeout=aiohttp.ClientTimeout(total=timeout),
-                headers={"User-Agent": "Mozilla/5.0 DeobfBot/1.0"},
-            ) as resp:
-                if resp.status != 200:
-                    return None, f"HTTP {resp.status}: {resp.reason}"
-                return await resp.text(errors="replace"), None
-    except asyncio.TimeoutError:
-        return None, "⏱ انتهت المهلة"
+        depth = 0
+        while True:
+            result = decrypt_xor_ror_layer(layer)
+            if result is None: break
+            depth += 1; layer = result
+        if isinstance(layer, bytes): layer = layer.decode("utf-8", "replace")
+        cleaned = inline_string_table(layer)
+        if cleaned != layer: layer = cleaned
     except Exception as e:
-        return None, f"{type(e).__name__}: {e}"
-
-# ═══════════════════════════════════════════════
-#             البوت
-# ═══════════════════════════════════════════════
-intents = discord.Intents.default()
-intents.message_content = True
-
-bot = commands.Bot(command_prefix=PREFIX, intents=intents, help_command=None)
-
-@bot.event
-async def on_ready():
-    print(f"✅ [{bot.user}] متصل!")
-    print(f"   السيرفرات: {len(bot.guilds)}")
-    for guild in bot.guilds:
-        try:
-            bot.tree.copy_global_to(guild=guild)
-            synced = await bot.tree.sync(guild=guild)
-            print(f"   ✅ {len(synced)} commands → {guild.name}")
-        except Exception as e:
-            print(f"   ⚠️ {guild.name}: {e}")
-
-async def send_result(interaction, title, code, notes=None):
-    if len(code) > 3500:
-        file = discord.File(
-            io.BytesIO(code.encode("utf-8")),
-            filename="deobfuscated.lua",
-        )
-        embed = discord.Embed(
-            title=f"✅ {title}",
-            description=f"**الحجم:** {len(code):,} حرف\n**مرفق أدناه** ⬇️",
-            color=0x3C78FF,
-            timestamp=datetime.now(),
-        )
-        if notes:
-            embed.add_field(name="ملاحظات", value="\n".join(notes)[:1020], inline=False)
-        await interaction.followup.send(embed=embed, file=file)
-    else:
-        embed = discord.Embed(
-            title=f"✅ {title}",
-            description=f"```lua\n{code}\n```",
-            color=0x3C78FF,
-            timestamp=datetime.now(),
-        )
-        if notes:
-            embed.add_field(name="ملاحظات", value="\n".join(notes)[:1020], inline=False)
-        embed.set_footer(text=f"الحجم: {len(code):,} حرف")
-        await interaction.followup.send(embed=embed)
-
-# ═══════════════════════════════════════════════
-#             الأوامر
-# ═══════════════════════════════════════════════
-@bot.tree.command(name="deobf", description="فك كود مشفّر مباشرة")
-@app_commands.describe(code="الكود المشفّر")
-async def cmd_deobf(interaction: discord.Interaction, code: str):
-    await interaction.response.defer(thinking=True)
-
-    vm = detect_vm(code)
-    if vm:
-        if "WeAreDevs" in vm or "Prometheus" in vm:
-            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة... (قد تأخذ دقيقة)")
-            loop = asyncio.get_event_loop()
-            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, code)
-            if result_code:
-                await send_result(interaction, "فك WeAreDevs/Prometheus", result_code, ["✅ تم الفك بنجاح"])
-            else:
-                await interaction.followup.send(f"❌ فشل الفك: {err}")
-            return
-
-        embed = discord.Embed(
-            title="⚠️ كُشف VM Obfuscator",
-            description=(
-                "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
-                "❌ **لا يمكن فكها في البوت حالياً**\n"
-                "💡 يدعم البوت حالياً فك: WeAreDevs, Prometheus"
-            ),
-            color=0xFFB43C,
-        )
-        await interaction.followup.send(embed=embed)
-        return
-
-    result, notes = full_deobfuscate(code)
-    if not notes:
-        embed = discord.Embed(
-            title="⚠️ لم يُكتشف تشفير",
-            description=(
-                "**المدعوم:**\n"
-                "• Hex (`\\x48\\x65`)\n"
-                "• Decimal (`\\72\\101`)\n"
-                "• Unicode (`\\u{48}`)\n"
-                "• `string.char(72,101)`\n"
-                "• `loadstring(\"...\")()`\n"
-                "• Base64\n"
-                "• WeAreDevs / Prometheus (VM)"
-            ),
-            color=0xFFB43C,
-        )
-        await interaction.followup.send(embed=embed)
-        return
-
-    await send_result(interaction, "فك ناجح", result, notes)
-
-
-@bot.tree.command(name="url", description="فك من رابط (Pastebin/GitHub/أي رابط)")
-@app_commands.describe(url="الرابط أو Pastebin ID")
-async def cmd_url(interaction: discord.Interaction, url: str):
-    await interaction.response.defer(thinking=True)
-
-    norm_url = normalize_url(url)
-    await interaction.followup.send(f"⏳ تحميل: `{norm_url[:100]}`")
-
-    content, err = await fetch_url(norm_url)
-    if err:
-        embed = discord.Embed(
-            title="❌ فشل التحميل",
-            description=f"`{err}`",
-            color=0xFF5050,
-        )
-        await interaction.followup.send(embed=embed)
-        return
-
-    vm = detect_vm(content)
-    if vm:
-        if "WeAreDevs" in vm or "Prometheus" in vm:
-            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة...")
-            loop = asyncio.get_event_loop()
-            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, content)
-            if result_code:
-                await send_result(interaction, "فك WeAreDevs/Prometheus (من URL)", result_code, ["✅ تم الفك بنجاح"])
-            else:
-                await interaction.followup.send(f"❌ فشل الفك: {err}")
-            return
-
-        embed = discord.Embed(
-            title="⚠️ كُشف VM Obfuscator",
-            description=(
-                "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
-                "❌ لا يمكن فكها في البوت حالياً\n"
-                f"**الحجم:** {len(content):,} حرف"
-            ),
-            color=0xFFB43C,
-        )
-        await interaction.followup.send(embed=embed)
-        return
-
-    result, notes = full_deobfuscate(content)
-    if not notes:
-        await interaction.followup.send("⚠️ لم يُكتشف تشفير")
-        return
-
-    await send_result(interaction, "فك من URL", result, notes)
-
-
-@bot.tree.command(name="file", description="فك ملف مرفق")
-@app_commands.describe(file="ملف .lua أو .txt")
-async def cmd_file(interaction: discord.Interaction, file: discord.Attachment):
-    await interaction.response.defer(thinking=True)
-
-    if file.size > 5 * 1024 * 1024:
-        await interaction.followup.send("❌ الملف أكبر من 5MB")
-        return
-
+        await interaction.followup.send(f"❌ error: `{e}`"); return
+    if depth == 0 and layer == data.decode("utf-8", "replace"):
+        await interaction.followup.send("⚠️ ما لقيت تشفير XOR+ROR في الملف\nجرّب `/sss` تعرف نوع التشفير أول"); return
+    out_name = file.filename.rsplit(".", 1)[0] + "_decoded.lua"
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.lua', encoding='utf-8', delete=False) as tmp:
+        tmp.write(layer); tmp_path = tmp.name
     try:
-        content = (await file.read()).decode("utf-8", errors="replace")
-    except Exception as e:
-        await interaction.followup.send(f"❌ فشل قراءة الملف: {e}")
-        return
+        await interaction.followup.send(
+            f"🔓 **{file.filename}** — فُكّ تشفيره\n"
+            f"طبقات: `{depth}` | الحجم: `{len(data):,}` → `{len(layer):,}` chars",
+            file=discord.File(tmp_path, filename=out_name))
+    finally: os.unlink(tmp_path)
 
-    vm = detect_vm(content)
-    if vm:
-        if "WeAreDevs" in vm or "Prometheus" in vm:
-            await interaction.followup.send("⏳ كُشف `WeAreDevs/Prometheus`. جاري تشغيل الأداة المتخصصة...")
-            loop = asyncio.get_event_loop()
-            result_code, err = await loop.run_in_executor(None, run_wearedevs_deobf, content)
-            if result_code:
-                await send_result(interaction, f"فك {file.filename}", result_code, ["✅ تم الفك بنجاح"])
-            else:
-                await interaction.followup.send(f"❌ فشل الفك: {err}")
-            return
+@client.tree.command(name="sss", description="كشف نوع تشفير ملف Lua")
+async def cmd_sss(interaction: discord.Interaction, file: discord.Attachment):
+    if not file.filename.endswith(".lua"):
+        await interaction.response.send_message("⚠️ الملف مش `.lua`", ephemeral=True); return
+    await interaction.response.defer()
+    data = await file.read()
+    try: src = data.decode("utf-8")
+    except UnicodeDecodeError: src = data.decode("latin-1")
+    detection = detect_obfuscation(src)
+    await interaction.followup.send(
+        f"**📄 {file.filename}**\n"
+        f"الحجم: `{len(data):,} bytes` | الأسطر: `{src.count(chr(10))+1:,}`\n\n"
+        f"**🔍 نوع التشفير:**\n{detection}")
 
-        embed = discord.Embed(
-            title="⚠️ كُشف VM Obfuscator",
-            description=(
-                "**الأداة:** " + ", ".join(f"`{v}`" for v in vm) + "\n\n"
-                f"**الملف:** `{file.filename}`\n"
-                "❌ لا يمكن فكها في البوت حالياً"
-            ),
-            color=0xFFB43C,
-        )
-        await interaction.followup.send(embed=embed)
-        return
-
-    result, notes = full_deobfuscate(content)
-    if not notes:
-        await interaction.followup.send("⚠️ لم يُكتشف تشفير")
-        return
-
-    await send_result(interaction, f"فك: {file.filename}", result, notes)
-
-
-@bot.tree.command(name="detect", description="كشف نوع التشفير فقط")
-@app_commands.describe(code="الكود")
-async def cmd_detect(interaction: discord.Interaction, code: str):
-    vm = detect_vm(code)
-    simple = []
-
-    simple_patterns = {
-        "Hex":         r"\\x[0-9a-fA-F]{2}",
-        "Decimal":     r"\\\d{1,3}",
-        "Unicode":     r"\\u\{[0-9a-fA-F]+\}",
-        "string.char": r"string\s*\.\s*char\s*\(",
-        "loadstring":  r"^\s*(loadstring|load)\s*\(",
-    }
-    for name, pattern in simple_patterns.items():
-        try:
-            if re.search(pattern, code, re.MULTILINE):
-                simple.append(name)
-        except Exception:
-            pass
-
-    stripped = re.sub(r"\s+", "", code)
-    if (len(stripped) >= 8 and len(stripped) % 4 == 0
-            and re.match(r"^[A-Za-z0-9+/]+={0,2}$", stripped)
-            and re.search(r"[A-Z]", stripped) and re.search(r"[a-z]", stripped)):
-        simple.append("Base64")
-
-    if not vm and not simple:
-        await interaction.response.send_message("⚠️ لم يُكتشف تشفير معروف")
-        return
-
-    embed = discord.Embed(title="🔍 نتيجة الكشف", color=0x8C46F0)
-    if vm:
-        embed.add_field(
-            name="⚠️ VM Obfuscators",
-            value="\n".join(f"• `{v}`" for v in vm),
-            inline=False,
-        )
-    if simple:
-        embed.add_field(
-            name="✅ تشفير بسيط",
-            value="\n".join(f"• {s}" for s in simple),
-            inline=False,
-        )
-    embed.set_footer(text=f"الحجم: {len(code):,} حرف")
-    await interaction.response.send_message(embed=embed)
-
-
-@bot.tree.command(name="tools", description="قائمة الأدوات المدعومة للكشف")
-async def cmd_tools(interaction: discord.Interaction):
-    embed = discord.Embed(
-        title="⚙️ الأدوات المدعومة",
-        description="البوت يكشف هذي الأدوات، ويفك WeAreDevs/Prometheus تلقائياً",
-        color=0x8C46F0,
-    )
-    vm_list = "\n".join(f"• `{v}`" for v in VM_PATTERNS.keys())
-    embed.add_field(name="VM Obfuscators", value=vm_list[:1020], inline=False)
-    embed.add_field(
-        name="✅ فك بسيط",
-        value="\n".join(["Hex", "Decimal", "Unicode", "string.char", "loadstring", "Base64"]),
-        inline=False,
-    )
-    await interaction.response.send_message(embed=embed)
-
-
-@bot.tree.command(name="help", description="مساعدة")
+@client.tree.command(name="help", description="قائمة الأوامر")
 async def cmd_help(interaction: discord.Interaction):
-    embed = discord.Embed(
-        title="🔓 Deobfuscator Bot",
-        description="فك تشفير السكربتات من Discord",
-        color=0x3C78FF,
-    )
-    embed.add_field(
-        name="📝 الأوامر",
-        value=(
-            "`/deobf <code>` — فك كود مباشر\n"
-            "`/url <link>` — فك من رابط\n"
-            "`/file <attachment>` — فك ملف\n"
-            "`/detect <code>` — كشف النوع فقط\n"
-            "`/tools` — قائمة الأدوات\n"
-            "`/help` — هذه القائمة"
-        ),
-        inline=False,
-    )
-    embed.add_field(
-        name="💡 ملاحظة",
-        value=(
-            "البوت يفك WeAreDevs و Prometheus تلقائياً.\n"
-            "باقي الـ VM Obfuscators يكشفها فقط."
-        ),
-        inline=False,
-    )
-    await interaction.response.send_message(embed=embed)
+    await interaction.response.send_message(
+        "**الأوامر:**\n"
+        "`/get` — تشفير ملف `.lua`\n"
+        "`/deobf` — فك تشفير ملف `.lua` (multi-layer)\n"
+        "`/sss` — كشف نوع التشفير\n"
+        "`/help` — القائمة دي")
 
-if __name__ == "__main__":
-    print("🚀 بدء البوت...")
-    bot.run(TOKEN)
+@client.event
+async def on_ready():
+    print(f"[✓] bot online: {client.user}")
+
+threading.Thread(target=run_health_server, daemon=True).start()
+client.run(TOKEN)
