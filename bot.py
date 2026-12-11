@@ -21,8 +21,8 @@ def _home():
 # ============================================================
 TOKEN = os.environ["DISCORD_TOKEN"]
 
-# آيدي المالك (الأونر). يمكنك إضافة أكثر من آيدي بفصلهم بفاصلة في متغير البيئة OWNER_IDS
-OWNER_IDS = {int(x) for x in os.environ.get("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+# آيدي المالك (الأونر). تم وضع الآيدي الخاص بك هنا كقيمة افتراضية
+OWNER_IDS = {int(x) for x in os.environ.get("OWNER_IDS", "1569876627100541038").replace(" ", "").split(",") if x.isdigit()}
 
 # سيرفرات مسموحة فقط (ايدي السيرفر). لو فاضي ما فيه تقييد
 ALLOWED_GUILDS = {int(x) for x in os.environ.get("GUILD_IDS", "").replace(" ", "").split(",") if x.isdigit()}
