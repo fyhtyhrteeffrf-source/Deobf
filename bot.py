@@ -9,30 +9,41 @@ from discord import app_commands
 from discord.ext import commands
 from flask import Flask, Response, request
 
-# ---- سيرفر ويب صغير عشان Render ما يوقف الخدمة ----
+# ---- سيرفر ويب صغير عشان الاستضافة ما توقف الخدمة ----
 _web = Flask(__name__)
-
 
 @_web.route("/")
 def _home():
     return "Key panel bot is running"
 
-
-
 # ============================================================
 #                        الإعدادات
 # ============================================================
 TOKEN = os.environ["DISCORD_TOKEN"]
-OWNER_IDS = {1441717777558798397}  # الأونر الوحيد
+
+# آيدي المالك (الأونر). يمكنك إضافة أكثر من آيدي بفصلهم بفاصلة في متغير البيئة OWNER_IDS
+OWNER_IDS = {int(x) for x in os.environ.get("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+
 # سيرفرات مسموحة فقط (ايدي السيرفر). لو فاضي ما فيه تقييد
 ALLOWED_GUILDS = {int(x) for x in os.environ.get("GUILD_IDS", "").replace(" ", "").split(",") if x.isdigit()}
-BUYER_ROLE_ID = int(os.environ.get("BUYER_ROLE_ID", "0"))   # رتبة المشترين (0 = بدون)
-PROJECT_NAME = os.environ.get("PROJECT_NAME", "My Project")  # اسم مشروعك في اللوحة
-# النص اللي يستلمه المشتري عند الضغط على Get Script (رابط التحميل أو اللودر حقك)
+
+# رتبة المشترين (0 = بدون)
+BUYER_ROLE_ID = int(os.environ.get("BUYER_ROLE_ID", "0"))
+
+# اسم مشروعك في اللوحة
+PROJECT_NAME = os.environ.get("PROJECT_NAME", "My Project")
+
+# النص اللي يستلمه المشتري عند الضغط على Get Script
 SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "ضع هنا رابط أو لودر المشروع (متغير SCRIPT_TEXT).")
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://hxxfddhdj-1.onrender.com").rstrip("/")   # رابط خدمة Render مثل https://xxx.onrender.com
-SCRIPT_FILE = os.environ.get("SCRIPT_FILE", "protected_script.lua")  # ملف السكربت الحقيقي (يبقى على السيرفر فقط)
-RESET_COOLDOWN = 24 * 3600  # كل كم ثانية يقدر المشتري يعمل Reset
+
+# رابط خدمة الاستضافة الخاص بك (يجب تغييره في إعدادات الاستضافة مثل Render أو Railway)
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://your-app-url.onrender.com").rstrip("/")
+
+# ملف السكربت الحقيقي (يبقى على السيرفر فقط)
+SCRIPT_FILE = os.environ.get("SCRIPT_FILE", "protected_script.lua")
+
+# كل كم ثانية يقدر المشتري يعمل Reset
+RESET_COOLDOWN = 24 * 3600
 
 DATA_FILE = "keys_data.json"
 BLUE, GREEN, RED = 0x5865F2, 0x57F287, 0xED4245
@@ -40,8 +51,6 @@ BLUE, GREEN, RED = 0x5865F2, 0x57F287, 0xED4245
 # ============================================================
 #                        التخزين
 # ============================================================
-
-
 def load():
     try:
         with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -52,12 +61,8 @@ def load():
     d.setdefault("users", {})  # uid -> {"key","redeemed","expires","resets","last_reset"}
     return d
 
-
 DATA = load()
-
-
 _save_lock = Lock()
-
 
 def save():
     with _save_lock:
@@ -66,10 +71,8 @@ def save():
             json.dump(DATA, f, ensure_ascii=False)
         os.replace(tmp, DATA_FILE)
 
-
 def is_owner(user):
     return user.id in OWNER_IDS
-
 
 def active_license(uid):
     u = DATA["users"].get(str(uid))
@@ -79,10 +82,8 @@ def active_license(uid):
         return None
     return u
 
-
 def fmt_expiry(u):
     return "مدى الحياة ♾️" if not u["expires"] else "<t:" + str(int(u["expires"])) + ":R>"
-
 
 async def give_role(member):
     if BUYER_ROLE_ID and isinstance(member, discord.Member):
@@ -95,7 +96,6 @@ async def give_role(member):
                 print("تعذر إعطاء الرتبة:", repr(e))
     return False
 
-
 # ============================================================
 #     التحقق من الجهاز وتسليم السكربت (يشتغل من اللودر)
 # ============================================================
@@ -105,7 +105,6 @@ def script_body():
             return f.read()
     except Exception:
         return None
-
 
 @_web.route("/script")
 def serve_script():
@@ -132,13 +131,11 @@ def serve_script():
         return Response('warn("[license] script not available yet")', 503, mimetype="text/plain")
     return Response(body, mimetype="text/plain")
 
-
 def loader_line(key):
     return (
         'loadstring(game:HttpGet("' + PUBLIC_URL + '/script?key=' + key
         + '&hwid=" .. game:GetService("RbxAnalyticsService"):GetClientId()))()'
     )
-
 
 async def notify_owners(text):
     for oid in OWNER_IDS:
@@ -147,7 +144,6 @@ async def notify_owners(text):
             await user.send(text)
         except Exception as e:
             print("تعذر إرسال إشعار للأونر:", repr(e))
-
 
 # ============================================================
 #                        الواجهة
@@ -183,7 +179,6 @@ class RedeemModal(discord.ui.Modal, title="تفعيل المفتاح"):
             + (" وتم إعطاؤك رتبة المشتري." if got_role else ""),
             ephemeral=True,
         )
-
 
 class PanelView(discord.ui.View):
     def __init__(self):
@@ -253,12 +248,10 @@ class PanelView(discord.ui.View):
         e.add_field(name="عدد الـ Reset", value=str(u["resets"]), inline=True)
         await interaction.response.send_message(embed=e, ephemeral=True)
 
-
 # ============================================================
 #                        البوت
 # ============================================================
 intents = discord.Intents.default()
-
 
 class KeyBot(commands.Bot):
     def __init__(self):
@@ -268,9 +261,7 @@ class KeyBot(commands.Bot):
         self.add_view(PanelView())
         await self.tree.sync()
 
-
 bot = KeyBot()
-
 
 @bot.event
 async def on_ready():
@@ -280,12 +271,10 @@ async def on_ready():
             if g.id not in ALLOWED_GUILDS:
                 await g.leave()
 
-
 @bot.event
 async def on_guild_join(guild):
     if ALLOWED_GUILDS and guild.id not in ALLOWED_GUILDS:
         await guild.leave()
-
 
 @bot.tree.command(name="panel", description="انشر لوحة التحكم (للأونر)")
 async def panel(interaction: discord.Interaction):
@@ -299,7 +288,6 @@ async def panel(interaction: discord.Interaction):
         color=BLUE,
     )
     await interaction.response.send_message(embed=e, view=PanelView())
-
 
 @bot.tree.command(name="genkey", description="توليد مفاتيح جديدة (للأونر)")
 @app_commands.describe(count="عدد المفاتيح (1-100)", days="مدة الصلاحية بالأيام (0 = مدى الحياة)")
@@ -319,7 +307,6 @@ async def genkey(interaction: discord.Interaction, count: app_commands.Range[int
         ephemeral=True,
     )
 
-
 @bot.tree.command(name="revoke", description="سحب ترخيص مشتري (للأونر)")
 async def revoke(interaction: discord.Interaction, member: discord.Member):
     if not is_owner(interaction.user):
@@ -338,7 +325,6 @@ async def revoke(interaction: discord.Interaction, member: discord.Member):
             except Exception as e:
                 print("تعذر سحب الرتبة:", repr(e))
     await interaction.response.send_message("✅ تم سحب الترخيص من " + member.mention, ephemeral=True)
-
 
 if __name__ == "__main__":
     Thread(target=lambda: _web.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000))), daemon=True).start()
