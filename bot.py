@@ -17,17 +17,18 @@ def _home():
     return "Key panel bot is running"
 
 # ============================================================
-#                        الإعدادات (مدمجة)
+#                        الإعدادات (مدمجة بالكامل)
 # ============================================================
-TOKEN = os.environ["DISCORD_TOKEN"]
+# ⚠️ ضع التوكن الخاص بك هنا بين علامات التنصيص
+TOKEN = "MTU4MDM3MDA0NjMzMTUyNzIxMA.GoO2gP.XfOCEuobIRt5-jdlwsmhLREROkvj7QZHRfStPk"
 
-# الآيدي الخاص بك (الأونر) مدمج هنا
+# الآيدي الخاص بك (الأونر)
 OWNER_IDS = {1569876627100541038} 
 
 # اسم مشروعك في اللوحة
 PROJECT_NAME = "My Project"
 
-# رابط خدمة Railway الخاص بك (غير هذا الرابط لرابط مشروعك)
+# رابط خدمة Railway الخاص بك
 PUBLIC_URL = "https://your-app-url.up.railway.app".rstrip("/")
 
 # ملف السكربت الحقيقي
