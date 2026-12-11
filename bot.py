@@ -17,32 +17,23 @@ def _home():
     return "Key panel bot is running"
 
 # ============================================================
-#                        الإعدادات
+#                        الإعدادات (مدمجة)
 # ============================================================
 TOKEN = os.environ["DISCORD_TOKEN"]
 
-# آيدي المالك (الأونر). تم وضع الآيدي الخاص بك هنا كقيمة افتراضية
-OWNER_IDS = {int(x) for x in os.environ.get("OWNER_IDS", "1569876627100541038").replace(" ", "").split(",") if x.isdigit()}
-
-# سيرفرات مسموحة فقط (ايدي السيرفر). لو فاضي ما فيه تقييد
-ALLOWED_GUILDS = {int(x) for x in os.environ.get("GUILD_IDS", "").replace(" ", "").split(",") if x.isdigit()}
-
-# رتبة المشترين (0 = بدون)
-BUYER_ROLE_ID = int(os.environ.get("BUYER_ROLE_ID", "0"))
+# الآيدي الخاص بك (الأونر) مدمج هنا
+OWNER_IDS = {1569876627100541038} 
 
 # اسم مشروعك في اللوحة
-PROJECT_NAME = os.environ.get("PROJECT_NAME", "My Project")
+PROJECT_NAME = "My Project"
 
-# النص اللي يستلمه المشتري عند الضغط على Get Script
-SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "ضع هنا رابط أو لودر المشروع (متغير SCRIPT_TEXT).")
+# رابط خدمة Railway الخاص بك (غير هذا الرابط لرابط مشروعك)
+PUBLIC_URL = "https://your-app-url.up.railway.app".rstrip("/")
 
-# رابط خدمة الاستضافة الخاص بك (يجب تغييره في إعدادات الاستضافة مثل Render أو Railway)
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "https://your-app-url.onrender.com").rstrip("/")
+# ملف السكربت الحقيقي
+SCRIPT_FILE = "protected_script.lua"
 
-# ملف السكربت الحقيقي (يبقى على السيرفر فقط)
-SCRIPT_FILE = os.environ.get("SCRIPT_FILE", "protected_script.lua")
-
-# كل كم ثانية يقدر المشتري يعمل Reset
+# كل كم ثانية يقدر المشتري يعمل Reset (24 ساعة)
 RESET_COOLDOWN = 24 * 3600
 
 DATA_FILE = "keys_data.json"
@@ -57,8 +48,8 @@ def load():
             d = json.load(f)
     except Exception:
         d = {}
-    d.setdefault("keys", {})   # key -> {"days": int, "used_by": uid|None}
-    d.setdefault("users", {})  # uid -> {"key","redeemed","expires","resets","last_reset"}
+    d.setdefault("keys", {})
+    d.setdefault("users", {})
     return d
 
 DATA = load()
@@ -85,19 +76,8 @@ def active_license(uid):
 def fmt_expiry(u):
     return "مدى الحياة ♾️" if not u["expires"] else "<t:" + str(int(u["expires"])) + ":R>"
 
-async def give_role(member):
-    if BUYER_ROLE_ID and isinstance(member, discord.Member):
-        role = member.guild.get_role(BUYER_ROLE_ID)
-        if role is not None:
-            try:
-                await member.add_roles(role, reason="تفعيل مفتاح")
-                return True
-            except Exception as e:
-                print("تعذر إعطاء الرتبة:", repr(e))
-    return False
-
 # ============================================================
-#     التحقق من الجهاز وتسليم السكربت (يشتغل من اللودر)
+#     التحقق من الجهاز وتسليم السكربت
 # ============================================================
 def script_body():
     try:
@@ -122,7 +102,7 @@ def serve_script():
         return Response('warn("[license] key expired")', 403, mimetype="text/plain")
     bound = u.get("hwid")
     if not bound:
-        u["hwid"] = hwid       # أول جهاز يستخدمه يتسجّل
+        u["hwid"] = hwid
         save()
     elif bound != hwid:
         return Response('warn("[license] this key is locked to another device")', 403, mimetype="text/plain")
@@ -173,10 +153,8 @@ class RedeemModal(discord.ui.Modal, title="تفعيل المفتاح"):
             "last_reset": 0,
         }
         save()
-        got_role = await give_role(interaction.user)
         await interaction.response.send_message(
-            "✅ تم تفعيل المفتاح! اضغط **Get Script** لاستلام المشروع."
-            + (" وتم إعطاؤك رتبة المشتري." if got_role else ""),
+            "✅ تم تفعيل المفتاح! اضغط **Get Script** لاستلام المشروع.",
             ephemeral=True,
         )
 
@@ -195,19 +173,8 @@ class PanelView(discord.ui.View):
             return
         u = active_license(interaction.user.id)
         await interaction.response.send_message(
-            "📜 انسخ هذا السطر وشغّله. **مربوط بجهازك الأول**، وإذا أعطيته لشخص ما راح يشتغل عنده:\n```lua\n"
+            "📜 انسخ هذا السطر وشغّله. **مربوط بجهازك الأول**:\n```lua\n"
             + loader_line(u["key"]) + "\n```",
-            ephemeral=True,
-        )
-
-    @discord.ui.button(label="Get Role", emoji="👤", style=discord.ButtonStyle.primary, custom_id="kp:role", row=1)
-    async def get_role(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not active_license(interaction.user.id):
-            await interaction.response.send_message("🔒 ما عندك ترخيص فعّال.", ephemeral=True)
-            return
-        ok = await give_role(interaction.user)
-        await interaction.response.send_message(
-            "✅ تم إعطاؤك الرتبة." if ok else "⚠️ ما قدرت أعطيك الرتبة (تأكد من BUYER_ROLE_ID وصلاحيات البوت).",
             ephemeral=True,
         )
 
@@ -244,7 +211,6 @@ class PanelView(discord.ui.View):
         e = discord.Embed(title="📊 إحصائياتك", color=BLUE)
         e.add_field(name="الحالة", value="فعّال ✅" if active_license(interaction.user.id) else "منتهي ❌", inline=True)
         e.add_field(name="ينتهي", value=fmt_expiry(u), inline=True)
-        e.add_field(name="تاريخ التفعيل", value="<t:" + str(int(u["redeemed"])) + ":D>", inline=True)
         e.add_field(name="عدد الـ Reset", value=str(u["resets"]), inline=True)
         await interaction.response.send_message(embed=e, ephemeral=True)
 
@@ -266,15 +232,6 @@ bot = KeyBot()
 @bot.event
 async def on_ready():
     print("✅ شغّال كـ", bot.user)
-    if ALLOWED_GUILDS:
-        for g in bot.guilds:
-            if g.id not in ALLOWED_GUILDS:
-                await g.leave()
-
-@bot.event
-async def on_guild_join(guild):
-    if ALLOWED_GUILDS and guild.id not in ALLOWED_GUILDS:
-        await guild.leave()
 
 @bot.tree.command(name="panel", description="انشر لوحة التحكم (للأونر)")
 async def panel(interaction: discord.Interaction):
@@ -284,7 +241,7 @@ async def panel(interaction: discord.Interaction):
     e = discord.Embed(
         title=PROJECT_NAME + " Control Panel",
         description="لوحة التحكم الخاصة بمشروع **" + PROJECT_NAME + "**.\n"
-        "إذا كنت مشتري، اضغط الأزرار بالأسفل لتفعيل مفتاحك أو استلام المشروع أو الرتبة.",
+        "إذا كنت مشتري، اضغط الأزرار بالأسفل لتفعيل مفتاحك أو استلام المشروع.",
         color=BLUE,
     )
     await interaction.response.send_message(embed=e, view=PanelView())
@@ -303,7 +260,7 @@ async def genkey(interaction: discord.Interaction, count: app_commands.Range[int
         keys.append(k)
     save()
     await interaction.response.send_message(
-        "🔑 المفاتيح (" + ("مدى الحياة" if not days else str(days) + " يوم") + "):\n```\n" + "\n".join(keys) + "\n```",
+        "🔑 المفاتيح:\n```\n" + "\n".join(keys) + "\n```",
         ephemeral=True,
     )
 
@@ -317,13 +274,6 @@ async def revoke(interaction: discord.Interaction, member: discord.Member):
         await interaction.response.send_message("هذا العضو ما عنده ترخيص.", ephemeral=True)
         return
     save()
-    if BUYER_ROLE_ID:
-        role = interaction.guild.get_role(BUYER_ROLE_ID)
-        if role is not None:
-            try:
-                await member.remove_roles(role, reason="سحب ترخيص")
-            except Exception as e:
-                print("تعذر سحب الرتبة:", repr(e))
     await interaction.response.send_message("✅ تم سحب الترخيص من " + member.mention, ephemeral=True)
 
 if __name__ == "__main__":
